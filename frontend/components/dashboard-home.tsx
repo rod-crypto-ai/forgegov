@@ -51,7 +51,19 @@ export default function DashboardHome() {
       <div className="head-actions"><Link href="/assistant" className="button ghost"><Sparkles size={17}/> Ask ForgeGov AI</Link><Link href="/opportunities/federal-contracts" className="button solid"><Search size={17}/> Find opportunities</Link></div>
     </section>
 
-    {error && <div className="alert-strip"><ShieldCheck size={18}/><div><b>ForgeGov is running, but the API did not respond.</b><span>{error}</span></div></div>}
+    {error ? <section className="data-panel table-state" role="alert">
+      <ShieldCheck size={20}/>
+      <strong>Workspace data is temporarily unavailable</strong>
+      <p>Reload the dashboard to check your opportunities and pursuits.</p>
+      <button className="secondary-button" type="button" onClick={()=>window.location.reload()}>Reload dashboard</button>
+    </section> : <>
+    {summary.saved_searches===0 && summary.pursuits?.total===0 && <section className="command-panel">
+      <header><div><h2>Find your first opportunity</h2><p>Search for work your company can pursue. Save a search to monitor new matches or save a notice to start a pursuit.</p></div></header>
+      <div className="head-actions">
+        <Link className="button solid" href="/opportunities/federal-contracts">Search federal opportunities</Link>
+        <Link className="button ghost" href="/capture/saved-searches">Open saved searches</Link>
+      </div>
+    </section>}
 
     <section className="data-status-strip">
       <div><i className={integrations.sam_gov?.configured ? "ok" : "warn"}/><span><b>SAM.gov</b><small>{integrations.sam_gov?.configured ? "Configured · verify live status in Connector Manager" : "API key required"}</small></span></div>
@@ -124,5 +136,6 @@ export default function DashboardHome() {
         <section className="ai-card"><div className="ai-glow"/><Sparkles size={25}/><span>FORGEGOV AI</span><h3>Turn a solicitation into a capture plan.</h3><p>Summarize requirements, identify compliance risks, build a bid/no-bid brief, and create action items.</p><Link href="/assistant">Open AI workspace <ArrowRight size={15}/></Link></section>
       </aside>
     </section>
+    </>}
   </div>;
 }
