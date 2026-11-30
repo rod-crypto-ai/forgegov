@@ -251,7 +251,36 @@ def proposal_editing(page, evidence_key):
         section["revision_count"] += 1
         fulfill(route, payload)
     page.route(f"**/api/ai/opportunities/{notice}/proposal-sections/1/", save_section)
-    navigate(page, BASE_URL + f"/opportunities/federal-contracts/{notice}", wait_until="networkidle")
+    def search_contracts(route):
+        params = parse_qs(urlparse(route.request.url).query)
+        assert params["q"] == ["maintenance"]
+        assert params["agency"] == ["QA Agency"]
+        assert params["limit"] == ["25"]
+        fulfill(route, {
+            "limit": 25,
+            "offset": int(params["offset"][0]),
+            "total_records": 51,
+            "opportunities": [{**detail["opportunity"], "source_id": notice}],
+        })
+
+    def save_to_pipeline(route):
+        assert route.request.post_data_json == {"source_id": notice}
+        fulfill(route, {"id": 1}, 201)
+
+    page.route("**/api/live/sam/opportunities/?*", search_contracts)
+    page.route("**/api/workflow/opportunity-to-pipeline/", save_to_pipeline)
+    navigate(page, BASE_URL + "/opportunities/federal-contracts?q=maintenance&agency=QA+Agency&limit=25")
+    page.get_by_role("button", name="Next", exact=True).click()
+    page.get_by_text("Page 2 of 3 · 51 total", exact=True).wait_for()
+    page.get_by_role("link", name="Details & files", exact=True).click()
+    page.get_by_role("link", name="Original source", exact=True).wait_for()
+    page.get_by_role("link", name="Back to search", exact=True).click()
+    page.get_by_text("Page 2 of 3 · 51 total", exact=True).wait_for()
+    assert page.get_by_label("Agency", exact=True).input_value() == "QA Agency"
+    assert page.get_by_label("Results per page", exact=True).input_value() == "25"
+    page.get_by_role("button", name="Add to pipeline", exact=True).click()
+    page.get_by_role("link", name="In pipeline", exact=True).wait_for()
+    page.get_by_role("link", name="Details & files", exact=True).click()
     page.get_by_role("status").filter(has_text="Saved source record · live status unverified").wait_for()
     assert geometry(page)["overflow"] <= 2
     if evidence_key:

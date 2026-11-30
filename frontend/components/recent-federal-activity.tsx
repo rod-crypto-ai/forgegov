@@ -90,7 +90,7 @@ export function RecentFederalActivity() {
     setAdding(row.source_id);
     setMessage("");
     try {
-      await apiPost("/workflow/opportunity-to-pipeline/", { source_id: row.source_id, stage: "reviewing" });
+      await apiPost("/workflow/opportunity-to-pipeline/", { source_id: row.source_id });
       setMessage(`Added “${row.title || "opportunity"}” to the capture pipeline.`);
     } catch (requestError) {
       setMessage(requestError instanceof Error ? requestError.message : "Opportunity could not be added to the pipeline.");
