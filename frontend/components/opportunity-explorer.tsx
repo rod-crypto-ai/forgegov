@@ -70,6 +70,22 @@ function defaultFilters(query = ""): Filters {
   };
 }
 
+const SAM_FILTER_KEYS = ["q", "agency", "naics", "psc", "state", "solnum", "set_aside", "posted_from", "posted_to", "response_from", "response_to", "status"] as const;
+
+function samFiltersFromUrl(params: URLSearchParams): Filters {
+  const filters = defaultFilters();
+  for (const key of SAM_FILTER_KEYS) {
+    const value = params.get(key);
+    if (value !== null) filters[key] = value;
+  }
+  return filters;
+}
+
+function resultPageSize(value: string | null) {
+  const size = Number(value);
+  return [25, 50, 100].includes(size) ? size : 50;
+}
+
 function hasCustomFilters(filters: Filters, isGrants: boolean) {
   const ignored = new Set(isGrants ? ["statuses", "sort_by"] : []);
   return Object.entries(filters).some(([key, value]) => !ignored.has(key) && value.trim() !== "" && !(key === "status" && !isGrants && value === "active"))
@@ -100,6 +116,7 @@ function detailHref(row: LiveOpportunity, isGrants: boolean) {
 export function OpportunityExplorer({ mode }: { mode: OpportunityMode }) {
   const sp = useSearchParams();
   const queryFromUrl = sp.get("q") ?? "";
+  const searchFromUrl = sp.toString();
   const autoSearch = sp.get("auto") === "1";
   const lastUrlQuery = useRef(queryFromUrl);
   const lastAutoSearch = useRef("");
@@ -109,7 +126,8 @@ export function OpportunityExplorer({ mode }: { mode: OpportunityMode }) {
   const live = isSam || isGrants;
   const [filters, setFilters] = useState<Filters>(() => defaultFilters(sp.get("q") ?? ""));
   const [result, setResult] = useState<SearchResult | null>(null);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useState(() => isSam ? resultPageSize(sp.get("limit")) : 50);
+  const [appliedSearch, setAppliedSearch] = useState("");
   const [loading, setLoading] = useState(false);
   const [showingRecent, setShowingRecent] = useState(true);
   const [message, setMessage] = useState(live ? "Loading the most recent live opportunities…" : "This source uses a dedicated live workspace.");
@@ -123,17 +141,17 @@ export function OpportunityExplorer({ mode }: { mode: OpportunityMode }) {
 
   function update(name: keyof Filters, value: string) { setFilters((current) => ({ ...current, [name]: value })); }
 
-  const search = useCallback(async (offset = 0, selectedFilters = filters) => {
+  const search = useCallback(async (offset = 0, selectedFilters = filters, limit = pageSize) => {
     if (!live) { setMessage("Open the dedicated live source workspace for this opportunity type."); return; }
     const recentView = !hasCustomFilters(selectedFilters, isGrants);
     setShowingRecent(recentView);
     setLoading(true);
     setMessage(recentView ? "Refreshing the latest live opportunities…" : "Searching live opportunity data…");
-    const params = new URLSearchParams({ limit: String(pageSize), offset: String(offset), persist: "false" });
-    const allowed: Array<keyof Filters> = isGrants
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset), persist: "false" });
+    const allowed: ReadonlyArray<keyof Filters> = isGrants
       ? ["q", "agency", "opportunity_number", "aln", "funding_categories", "eligibilities", "funding_instruments", "statuses", "sort_by"]
-      : ["q", "agency", "naics", "psc", "state", "solnum", "set_aside", "posted_from", "posted_to", "response_from", "response_to", "status"];
-    allowed.forEach((key) => { const value = selectedFilters[key]; if (value) params.set(key, value); });
+      : SAM_FILTER_KEYS;
+    allowed.forEach((key) => { const value = selectedFilters[key]; if (value || key === "status") params.set(key, value); });
     const endpoint = isGrants ? "/live/grants/opportunities/" : "/live/sam/opportunities/";
     const slowTimer = window.setTimeout(() => {
       setMessage(`${isGrants ? "Grants.gov" : "SAM.gov"} is responding slowly. ForgeGov is still waiting for the official source…`);
@@ -141,6 +159,11 @@ export function OpportunityExplorer({ mode }: { mode: OpportunityMode }) {
     try {
       const data = await apiGet<SearchResult>(`${endpoint}?${params.toString()}`);
       setResult(data);
+      if (isSam) {
+        params.delete("persist");
+        params.set("offset", String(data.offset));
+        setAppliedSearch(params.toString());
+      }
       const pageNumber = Math.floor(data.offset / data.limit) + 1;
       const pageTotal = Math.max(1, Math.ceil(data.total_records / data.limit));
       setMessage(recentView
@@ -154,20 +177,24 @@ export function OpportunityExplorer({ mode }: { mode: OpportunityMode }) {
       window.clearTimeout(slowTimer);
       setLoading(false);
     }
-  }, [filters, isGrants, live, pageSize]);
+  }, [filters, isGrants, isSam, live, pageSize]);
 
   useEffect(() => {
     if (initialLoadMode.current === mode) return;
-    initialLoadMode.current = mode;
     const timer = window.setTimeout(() => {
-      const selectedFilters = defaultFilters(queryFromUrl);
+      initialLoadMode.current = mode;
+      const params = new URLSearchParams(searchFromUrl);
+      const selectedFilters = isSam ? samFiltersFromUrl(params) : defaultFilters(queryFromUrl);
+      const limit = isSam ? resultPageSize(params.get("limit")) : 50;
+      const requestedOffset = Number(params.get("offset"));
+      const offset = isSam && Number.isSafeInteger(requestedOffset) && requestedOffset > 0 ? requestedOffset : 0;
       setFilters(selectedFilters); setResult(null); setShowingRecent(true);
       if (!live) { setLoading(false); setMessage("Open the dedicated live source workspace for this opportunity type."); return; }
       if (autoSearch && queryFromUrl) lastAutoSearch.current = queryFromUrl;
-      void search(0, selectedFilters);
+      void search(offset, selectedFilters, limit);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [autoSearch, live, mode, queryFromUrl, search]);
+  }, [autoSearch, isSam, live, mode, queryFromUrl, search, searchFromUrl]);
 
   useEffect(() => {
     if (!queryFromUrl) return;
@@ -180,6 +207,14 @@ export function OpportunityExplorer({ mode }: { mode: OpportunityMode }) {
   }, [autoSearch, filters, live, queryFromUrl, search]);
 
   async function submit(event: FormEvent) { event.preventDefault(); await search(0, filters); }
+
+  function changeResultPage(offset: number) {
+    if (!isSam || !result || !appliedSearch) {
+      void search(offset, filters);
+      return;
+    }
+    void search(offset, samFiltersFromUrl(new URLSearchParams(appliedSearch)), result.limit);
+  }
 
   async function saveSearch() {
     const defaultName = filters.q ? `${filters.q} ${isGrants ? "grants" : "opportunities"}` : `${copy[mode][0]} search`;
@@ -214,7 +249,7 @@ export function OpportunityExplorer({ mode }: { mode: OpportunityMode }) {
     if (!id) return;
     setBusyId(id);
     try {
-      await apiPost("/workflow/opportunity-to-pipeline/", { source_id: id, stage: "reviewing" });
+      await apiPost("/workflow/opportunity-to-pipeline/", { source_id: id });
       setPipelineSourceIds(current=>{const next=new Set(current);next.add(id);return next;});
       setMessage(`Added “${row.title ?? "opportunity"}” to the pipeline.`);
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not add to pipeline"); }
@@ -276,7 +311,7 @@ export function OpportunityExplorer({ mode }: { mode: OpportunityMode }) {
       {loading && !result ? <div className="table-state"><LoaderCircle className="spin" size={28} /><strong>Loading recent live data</strong><p>ForgeGov is requesting the newest available records from the source.</p></div> :
         !displayRows.length ? <div className="table-state"><Search size={28} /><strong>{live ? "No results found" : "Connector not configured"}</strong><p>{live ? "Try changing the filters or refreshing the page." : "ForgeGov will show live records here when this source connector is added."}</p></div> :
         <div className="opportunity-results">{displayRows.map((row, index) => {
-          const id = sourceId(row); const url = row.source_url ?? row.uiLink; const href = detailHref(row, isGrants); const agency = agencyName(row);
+          const id = sourceId(row); const url = row.source_url ?? row.uiLink; const detail = detailHref(row, isGrants); const href = detail && isSam && appliedSearch ? `${detail}?${new URLSearchParams({ search: appliedSearch })}` : detail; const agency = agencyName(row);
           return <article className={`opportunity-result-card interactive-opportunity-card ${isGrants ? "grant-result-card" : "contract-result-card"}`} key={id || String(index)}>
             <div className="opportunity-result-main">
               <div className="result-source-row"><span className={`source-chip ${isGrants ? "grant-source-chip" : "contract-source-chip"}`}>{isGrants ? "LIVE GRANTS.GOV" : "LIVE SAM.GOV"}</span><span>{row.type ?? row.oppStatus ?? (isGrants ? "Federal grant" : "Contract opportunity")}</span><span>{row.solicitationNumber ?? row.number ?? "No number"}</span></div>
@@ -292,7 +327,7 @@ export function OpportunityExplorer({ mode }: { mode: OpportunityMode }) {
           </article>;
         })}</div>
       }
-      {result && <div className="pagination-bar"><button className="secondary-button" disabled={loading || result.offset <= 0} onClick={() => void search(Math.max(0, result.offset - result.limit), filters)}><ChevronLeft size={16} /> Previous</button><span>Page {page.toLocaleString()} of {totalPages.toLocaleString()} · {result.total_records.toLocaleString()} total</span><button className="secondary-button" disabled={loading || result.offset + result.limit >= result.total_records} onClick={() => void search(result.offset + result.limit, filters)}>Next <ChevronRight size={16} /></button></div>}
+      {result && <div className="pagination-bar"><button className="secondary-button" disabled={loading || result.offset <= 0} onClick={() => changeResultPage(Math.max(0, result.offset - result.limit))}><ChevronLeft size={16} /> Previous</button><span>Page {page.toLocaleString()} of {totalPages.toLocaleString()} · {result.total_records.toLocaleString()} total</span><button className="secondary-button" disabled={loading || result.offset + result.limit >= result.total_records} onClick={() => changeResultPage(result.offset + result.limit)}>Next <ChevronRight size={16} /></button></div>}
     </section>
   </>;
 }
