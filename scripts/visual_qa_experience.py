@@ -277,7 +277,8 @@ def proposal_editing(page, evidence_key):
     page.get_by_role("link", name="Back to search", exact=True).click()
     page.get_by_text("Page 2 of 3 · 51 total", exact=True).wait_for()
     assert page.get_by_label("Agency", exact=True).input_value() == "QA Agency"
-    assert page.get_by_label("Results per page", exact=True).input_value() == "25"
+    page_size = page.locator("label").filter(has=page.get_by_text("Results per page", exact=True)).locator("select")
+    assert page_size.input_value() == "25"
     page.get_by_role("button", name="Add to pipeline", exact=True).click()
     page.get_by_role("link", name="In pipeline", exact=True).wait_for()
     page.get_by_role("link", name="Details & files", exact=True).click()
