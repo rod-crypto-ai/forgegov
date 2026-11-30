@@ -268,6 +268,8 @@ def proposal_editing(page, evidence_key):
         fulfill(route, {"id": 1}, 201)
 
     page.route("**/api/live/sam/opportunities/?*", search_contracts)
+    page.route("**/api/auth/csrf/", lambda route: fulfill(route, {"csrfToken": "search-qa"}))
+    page.route("**/api/workflow/pipeline-status/?*", lambda route: fulfill(route, {"results": []}))
     page.route("**/api/workflow/opportunity-to-pipeline/", save_to_pipeline)
     navigate(page, BASE_URL + "/opportunities/federal-contracts?q=maintenance&agency=QA+Agency&limit=25")
     page.get_by_role("button", name="Next", exact=True).click()
