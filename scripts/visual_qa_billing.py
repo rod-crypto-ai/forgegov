@@ -121,7 +121,7 @@ def install_fixtures(page: Page, session=None, summary=None) -> None:
         elif path == "/api/platform-admin/me/":
             payload = {"platform_admin": False}
         elif path == "/api/billing/summary/":
-            payload = summary
+            payload = summary() if callable(summary) else summary
         elif path == "/api/auth/csrf/":
             payload = {"csrfToken": "billing-qa"}
         route.fulfill(
@@ -186,6 +186,28 @@ def run_case(
         root_page.goto(BASE_URL + "/", wait_until="commit")
         root_page.wait_for_url(f"{BASE_URL}/billing", timeout=15000)
         root_page.get_by_role("alert").filter(has_text="Subscription required").wait_for(timeout=15000)
+        if scenario == SCENARIOS[0]:
+            activation_page = unpaid_context.new_page()
+            checks = 0
+
+            def checkout_summary():
+                nonlocal checks
+                checks += 1
+                return {
+                    **SUMMARY,
+                    "subscription": {**SUMMARY["subscription"], "permits_access": checks > 1},
+                }
+
+            install_fixtures(
+                activation_page,
+                session={**SESSION, "subscription": {"permits_access": False}},
+                summary=checkout_summary,
+            )
+            activation_page.goto(f"{BASE_URL}/billing?checkout=success", wait_until="commit")
+            activation_page.get_by_text("Confirming your subscription.", exact=False).wait_for(timeout=15000)
+            assert activation_page.get_by_role("button", name="Start 30-day trial").count() == 0
+            activation_page.get_by_role("button", name="Open workspace", exact=True).wait_for(timeout=15000)
+            assert checks >= 2
         unpaid_context.close()
     finally:
         context.close()
